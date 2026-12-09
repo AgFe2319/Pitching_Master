@@ -1,0 +1,121 @@
+name: GAME PROMO MAKER
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+          pip install playwright qrcode pillow edge-tts
+          python -m playwright install --with-deps chromium
+      - name: Record and edit
+        env:
+          GAME_URL: https://agfe2319.github.io/Pitching_Master/
+        run: |
+          python -m http.server 8765 > /tmp/game-server.log 2>&1 &
+          sleep 2
+          cat > /tmp/promo.py <<'PY'
+          import asyncio, base64, io, os, subprocess, time, math, wave, struct
+          import qrcode, edge_tts
+          from playwright.sync_api import sync_playwright
+          url = os.environ['GAME_URL']
+          buf = io.BytesIO()
+          qrcode.make(url).save(buf, format='PNG')
+          qr = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True, executable_path=os.getenv('CHROMIUM_PATH'))
+              ctx = browser.new_context(viewport={'width':720,'height':1280}, record_video_dir='/tmp/game-recording', record_video_size={'width':720,'height':1280}, service_workers='block')
+              page = ctx.new_page()
+              page.on('dialog', lambda d: d.dismiss())
+              page.goto('http://127.0.0.1:8765/', wait_until='domcontentloaded')
+              page.locator('#start').wait_for()
+              page.evaluate('Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,2500))])')
+              def caption(text):
+                  page.evaluate('''text=>{let e=document.getElementById('promoOverlay');if(!e){e=document.createElement('div');e.id='promoOverlay';e.style.cssText='position:fixed;inset:0;z-index:2147483647;pointer-events:none;font-family:SBAggro,Noto Sans CJK KR,sans-serif;color:white';document.body.append(e)}e.innerHTML='<div style="position:absolute;top:0;width:100%;background:#081b35;padding:22px 28px;border-bottom:5px solid #f4c342;font-size:22px;font-weight:700">● PITCHING MASTER  |  GAME LIVE</div><div style="position:absolute;bottom:0;width:100%;background:#081b35;padding:35px 20px 42px;border-top:5px solid #f4c342;text-align:center;font-size:38px;font-weight:700">'+text+'</div>'}''',text)
+              def click(selector):
+                  el=page.locator(selector).first
+                  if el.is_visible() and el.is_enabled():
+                      el.evaluate('(e)=>e.click()')
+                      return True
+                  return False
+              def focus(selector):
+                  page.locator(selector).first.evaluate('(e)=>e.scrollIntoView({block:"center",behavior:"instant"})')
+              def until(t):
+                  page.wait_for_timeout(max(0,int((start+t-time.monotonic())*1000)))
+              start=time.monotonic()
+              caption('당신의 한 구가 승부를 바꾼다!')
+              focus('h1')
+              until(4)
+              caption('실제 KBO 데이터 기반 · 타자 분석')
+              page.select_option('#difficulty', label='보통')
+              page.uncheck('#quizOn')
+              page.locator('#start').evaluate('(e)=>e.click()')
+              click('#introconfirm')
+              focus('#zonewrap')
+              until(9)
+              click('#introconfirm')
+              caption('구종과 코스를 직접 선택하라!')
+              focus('#zonewrap')
+              click('#pitchbuttons button:nth-child(2)')
+              click('#zones button:nth-child(8)')
+              until(14)
+              caption('투구 시작! 결과는?')
+              page.locator('#zonewrap').evaluate("e=>{e.style.zoom='1.08'}")
+              focus('#zonewrap')
+              if not click('#throw'):
+                  raise RuntimeError('투구 버튼을 실행하지 못했습니다.')
+              until(18)
+              page.locator('#zonepopup').wait_for(state='visible',timeout=5000)
+              page.locator('#zonewrap').evaluate("e=>{e.style.zoom='1'}")
+              caption('투구 결과를 확인하라!')
+              focus('#zonewrap')
+              if page.locator('#popupdetail').is_visible():
+                  caption('투구 결과와 전략을 확인하라!')
+                  page.locator('#zonepopup').evaluate('(e)=>{e.scrollTop=e.scrollHeight}')
+              until(23)
+              page.evaluate('''([qr,url])=>{const e=document.getElementById('promoOverlay');e.style.background='linear-gradient(155deg,#081b35,#164d73)';e.innerHTML='<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:36px;padding:32px"><strong style="font-size:58px;color:#f4c342">PITCHING<br>MASTER</strong><b style="font-size:44px">지금 바로 도전!</b><img style="width:340px;height:340px;border:12px solid white" src="'+qr+'"><span style="font-size:22px;overflow-wrap:anywhere">'+url+'</span><small style="font-size:24px">QR코드를 스캔해 플레이하세요</small></div>'}''',[qr,url])
+              until(30)
+              video=page.video
+              ctx.close()
+              raw=video.path()
+              browser.close()
+          # Original synthetic stadium-style rhythm and transition effects.
+          with wave.open('/tmp/beat.wav','wb') as w:
+              w.setparams((1,2,22050,0,'NONE','not compressed'))
+              data=bytearray()
+              for i in range(30*22050):
+                  t=i/22050; beat=t%0.5; f=[110,130.81,146.83,98][int(t/2)%4]
+                  x=.13*math.sin(2*math.pi*f*t)*math.exp(-5*beat)+.18*math.sin(2*math.pi*55*t)*math.exp(-22*beat)
+                  for cut in (0,4,9,14,18,23):
+                      dt=t-cut
+                      if 0<=dt<.24: x+=.20*math.sin(2*math.pi*(400*dt+850*dt*dt))*math.exp(-9*dt)
+                  data.extend(struct.pack('<h',int(max(-1,min(1,x))*32767)))
+              w.writeframes(data)
+          async def speak():
+              text='당신의 한 구가 승부를 바꿉니다! 실제 케이비오 데이터로 타자를 분석하고, 구종과 코스를 선택하세요! 투구 결과를 확인하고, 최고의 피칭 전략에 도전하세요! 피칭 마스터, 지금 바로 플레이!' 
+              await edge_tts.Communicate(text,'ko-KR-InJoonNeural',rate='+12%',pitch='+5Hz').save('/tmp/voice.mp3')
+          try:
+              asyncio.run(asyncio.wait_for(speak(),timeout=75))
+              audio=['-i','/tmp/voice.mp3','-filter_complex','[1:a]volume=0.7[m];[2:a]volume=1.15,apad[v];[m][v]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]','-map','[a]']
+          except Exception as e:
+              print('::warning::Online Korean narration unavailable; music-only output: '+str(e))
+              audio=['-map','1:a']
+          subprocess.run(['ffmpeg','-y','-sseof','-30','-i',raw,'-i','/tmp/beat.wav',*audio,'-map','0:v','-vf','scale=1080:1920:flags=lanczos,fps=30,tpad=stop_mode=clone:stop_duration=1','-t','30','-c:v','libx264','-preset','fast','-crf','20','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart','promo.mp4'],check=True)
+          PY
+          python /tmp/promo.py
+      - name: Upload MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: PITCHING-MASTER-PROMO
+          path: promo.mp4
+          if-no-files-found: error
